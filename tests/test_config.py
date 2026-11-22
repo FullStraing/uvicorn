@@ -259,6 +259,41 @@ def test_app_factory(caplog: pytest.LogCaptureFixture) -> None:
         config.load()
 
 
+def test_app_factory_type_error_surfaces_at_startup(caplog: pytest.LogCaptureFixture) -> None:
+    # A factory raising TypeError internally, or a class whose constructor
+    # needs an argument, is a real startup error, not an ASGI app
+    # (issue #3260). It must fail fast instead of starting up and
+    # failing every request.
+    def broken_factory() -> ASGIApplication:
+        raise TypeError("boom")
+
+    config = Config(app=broken_factory, proxy_headers=False)
+    with pytest.raises(SystemExit):
+        config.load()
+    error_messages = [
+        record.message for record in caplog.records if record.name == "uvicorn.error" and record.levelname == "ERROR"
+    ]
+    assert "Error loading ASGI app: boom" in error_messages
+
+    class NeedsArg:
+        def __init__(self, db: str) -> None:
+            self.db = db
+
+    config = Config(app=NeedsArg, proxy_headers=False)
+    with pytest.raises(SystemExit):
+        config.load()
+
+    # A plain ASGI app still loads: the probe TypeError is expected there.
+    config = Config(app=asgi_app, proxy_headers=False)
+    config.load()
+    assert config.loaded_app is asgi_app
+
+    # Same for a WSGI app.
+    config = Config(app=wsgi_app, interface="wsgi", proxy_headers=False)
+    config.load()
+    assert isinstance(config.loaded_app, WSGIMiddleware)
+
+
 def test_concrete_http_class() -> None:
     config = Config(app=asgi_app, http=H11Protocol)
     config.load()
