@@ -191,6 +191,36 @@ def _normalize_dirs(dirs: list[str] | str | None) -> list[str]:
     return list(set(dirs))
 
 
+def _takes_app_arguments(app: Any) -> bool:
+    """Check if `app` looks like an ASGI or WSGI application.
+
+    Returns True when `app` can be called with the two WSGI arguments
+    `(environ, start_response)` or the three ASGI arguments
+    `(scope, receive, send)`, and False otherwise. Used to tell a genuine
+    application apart from a broken factory when the no-argument probe
+    in `Config.load()` raises `TypeError`.
+    """
+    try:
+        signature = inspect.signature(app)
+    except (TypeError, ValueError):
+        # Cannot introspect the callable; keep the previous behaviour.
+        return True
+    try:
+        signature.bind()
+    except TypeError:
+        pass
+    else:
+        # Takes no arguments, so the TypeError came from inside the call.
+        return False
+    for args in ((None, None), (None, None, None)):
+        try:
+            signature.bind(*args)
+        except TypeError:
+            continue
+        return True
+    return False
+
+
 class Config:
     def __init__(
         self,
@@ -514,6 +544,9 @@ class Config:
         except TypeError as exc:
             if self.factory:
                 logger.error("Error loading ASGI app factory: %s", exc)
+                sys.exit(STARTUP_FAILURE)
+            elif not _takes_app_arguments(self.loaded_app):
+                logger.error("Error loading ASGI app: %s", exc)
                 sys.exit(STARTUP_FAILURE)
         else:
             if not self.factory:
