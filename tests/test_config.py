@@ -293,6 +293,12 @@ def test_app_factory_type_error_surfaces_at_startup(caplog: pytest.LogCaptureFix
     config.load()
     assert isinstance(config.loaded_app, WSGIMiddleware)
 
+    # Same for an ASGI 2.0 double-callable: `app(scope)` takes one argument,
+    # so the no-argument probe raises TypeError, which must be swallowed.
+    config = Config(app=asgi2_app, proxy_headers=False)
+    config.load()
+    assert config.asgi_version == "2.0"
+
 
 def test_concrete_http_class() -> None:
     config = Config(app=asgi_app, http=H11Protocol)
