@@ -194,11 +194,15 @@ def _normalize_dirs(dirs: list[str] | str | None) -> list[str]:
 def _takes_app_arguments(app: Any) -> bool:
     """Check if `app` looks like an ASGI or WSGI application.
 
-    Returns True when `app` can be called with the two WSGI arguments
-    `(environ, start_response)` or the three ASGI arguments
-    `(scope, receive, send)`, and False otherwise. Used to tell a genuine
-    application apart from a broken factory when the no-argument probe
-    in `Config.load()` raises `TypeError`.
+    Returns True when `app` can be called with the one ASGI 2.0 argument
+    `(scope)`, the two WSGI arguments `(environ, start_response)`, or the
+    three ASGI arguments `(scope, receive, send)`, and False otherwise. Used
+    to tell a genuine application apart from a broken factory when the
+    no-argument probe in `Config.load()` raises `TypeError`.
+
+    The one-argument shape is only accepted for non-class callables: a
+    class whose constructor needs an argument (e.g. `NeedsArg(db)`) is a
+    broken factory, not an ASGI 2.0 double-callable.
     """
     try:
         signature = inspect.signature(app)
@@ -212,7 +216,11 @@ def _takes_app_arguments(app: Any) -> bool:
     else:
         # Takes no arguments, so the TypeError came from inside the call.
         return False
-    for args in ((None, None), (None, None, None)):
+    arg_shapes: tuple[tuple[None, ...], ...] = ((None, None), (None, None, None))
+    if not inspect.isclass(app):
+        # ASGI 2.0 double-callable: `app(scope)` returns the handler.
+        arg_shapes = ((None,),) + arg_shapes
+    for args in arg_shapes:
         try:
             signature.bind(*args)
         except TypeError:
